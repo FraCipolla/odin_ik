@@ -54,3 +54,88 @@ hand  := ik.skeleton_add_bone(skel, parent_index = elbow, local_position = {0, 2
 
 // Build child lookup indices for fast traversal
 ik.skeleton_build_children(skel)
+
+```
+
+### 2. Adding Joint Constraints (Optional)
+
+```odin
+import "core:math"
+
+// Create a value-based hinge constraint (no heap pointers needed)
+hinge := ik.constraint_create_hinge(
+    axis      = [3]ik.ikreal{1, 0, 0},
+    min_angle = -math.RAD_PER_DEG * 45,
+    max_angle =  math.RAD_PER_DEG * 45,
+)
+
+// Add bone with the constraint inline
+constrained_bone := ik.skeleton_add_bone(skel, parent_index = root, local_position = {0, 2.0, 0}, constraint = hinge, has_constraint = true)
+
+```
+
+### 3. Setting Up and Configuring a Solver
+
+```odin
+// Create a Two-Bone solver tied to the skeleton
+solver := ik.solver_create(.Two_Bone, skel)
+
+// Register an effector on the target bone index
+target := [3]ik.ikreal{1.2, 2.5, 0.5}
+append(&solver.effectors, ik.Effector{
+    bone_index      = hand,
+    target_position = target,
+    weight_position = 1.0,
+})
+
+// Enable optional procedural features
+solver.enable_stretching = true
+solver.max_stretch_ratio = 1.5
+
+// Initialize global transforms before solving
+ik.skeleton_calculate_global(skel)
+
+```
+
+### 4. Solving in the Main Loop
+
+```odin
+// Update target position dynamically
+for &eff in solver.effectors {
+    if eff.bone_index == hand {
+        eff.target_position = current_mouse_or_target_pos
+    }
+}
+
+// Solve IK hierarchy (automatically calculates globals and syncs local transforms on success)
+status := ik.solver_solve(solver)
+if status == .Success {
+    // Skeleton transforms are updated and ready for rendering
+}
+
+```
+
+---
+
+## Algorithm Details
+
+* **`Algorithm.Two_Bone` (`algo_2bone.odin`):**
+Uses the **Law of Cosines** to analytically compute interior triangle angles for a 3-node chain (`Root -> Mid -> Effector`). Guarantees zero jitter, zero iteration lag, and supports procedural stretching and pole-target planes.
+* **`Algorithm.Fabrik` (`algo_fabrik.odin`):**
+Performs forward and backward reaching passes iteratively over flat slices. Ideal for longer limb chains or tentacles. Includes built-in support for pole target corrections and joint constraint filtering at the end of each iteration pass.
+* **`Algorithm.Mss` (`algo_mss.odin`):**
+Designed for complex body graphs with multiple branches and effectors. Runs parallel forward passes per branch, averages branch intersections at fork nodes, and resolves backward tree passes with hierarchical constraints.
+
+---
+
+## File Structure
+
+* `skeleton.odin` — Skeleton structure definition, flat array allocations, and global/local transform synchronization loops.
+* `solver.odin` — Solver state management, dispatcher, and DOD chain extraction utilities.
+* `algo_2bone.odin` — Analytic two-bone limb solver and procedural stretch calculators.
+* `algo_fabrik.odin` — Iterative FABRIK solver and pole-target plane projection routines.
+* `algo_mss.odin` — Multi-branch tree solver and branch intersection averaging logic.
+* `algo_root_offset.odin` — Root displacement logic for handling targets beyond maximum reach.
+* `constraint.odin` — Value-based Hinge and cone constraint definitions with quaternion anti-spin processing.
+
+```
