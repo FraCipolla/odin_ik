@@ -19,27 +19,6 @@ Scenario :: struct {
     pole_pos:       [3]ik.ikreal,
 }
 
-add_bone :: proc(skel: ^ik.Skeleton, parent_idx: int, local_pos: [3]ik.ikreal, constraint: ik.Constraint = {}, has_constraint: bool = false) -> int {
-    idx := len(skel.parent_indices)
-    append(&skel.local_positions, local_pos)
-    append(&skel.local_rotations, quaternion(w = 1, x = 0, y = 0, z = 0))
-    append(&skel.global_positions, [3]ik.ikreal{0, 0, 0})
-    append(&skel.global_rotations, quaternion(w = 1, x = 0, y = 0, z = 0))
-    append(&skel.parent_indices, parent_idx)
-    append(&skel.segment_lengths, linalg.length(local_pos))
-    append(&skel.constraints, constraint)
-    append(&skel.has_constraint, has_constraint)
-    return idx
-}
-
-is_effector_bone :: proc(solver: ^ik.Solver, bone_idx: int) -> bool {
-    if solver == nil do return false
-    for eff in solver.effectors {
-        if eff.bone_index == bone_idx do return true
-    }
-    return false
-}
-
 draw_bone_recursive :: proc(skel: ^ik.Skeleton, solver: ^ik.Solver, bone_idx: int) {
     pos := raylib.Vector3{
         f32(skel.global_positions[bone_idx].x), 

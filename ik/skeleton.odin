@@ -111,3 +111,16 @@ skeleton_sync_local_from_global :: proc(s: ^Skeleton) {
         }
     }
 }
+
+add_bone :: proc(skel: ^Skeleton, parent_idx: int, local_pos: [3]ikreal, constraint: Constraint = {}, has_constraint: bool = false) -> int {
+    idx := len(skel.parent_indices)
+    append(&skel.local_positions, local_pos)
+    append(&skel.local_rotations, quaternion(w = 1, x = 0, y = 0, z = 0))
+    append(&skel.global_positions, [3]ikreal{0, 0, 0})
+    append(&skel.global_rotations, quaternion(w = 1, x = 0, y = 0, z = 0))
+    append(&skel.parent_indices, parent_idx)
+    append(&skel.segment_lengths, linalg.length(local_pos))
+    append(&skel.constraints, constraint)
+    append(&skel.has_constraint, has_constraint)
+    return idx
+}

@@ -68,3 +68,11 @@ solver_solve :: proc(s: ^Solver) -> Status {
     
     return status
 }
+
+is_effector_bone :: proc(solver: ^Solver, bone_idx: int) -> bool {
+    if solver == nil do return false
+    for eff in solver.effectors {
+        if eff.bone_index == bone_idx do return true
+    }
+    return false
+}
