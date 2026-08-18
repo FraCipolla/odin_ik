@@ -1,89 +1,69 @@
 package ik
 
 Solver :: struct {
-    root:           ^Node,
-    algorithm:      Algorithm,
-    
-    // Nodes that currently have an active effector attached
-    effector_nodes: [dynamic]^Node,
-    
-    // Solver tuning parameters
-    max_iterations: int,
-    tolerance:      ikreal,
+    skeleton:           ^Skeleton,
+    algorithm:          Algorithm,
+    effectors:          [dynamic]Effector,
 
-    // Stretching parameters
-    enable_stretching: bool,   // Toggles elastic stretching behavior
-    max_stretch_ratio: ikreal, // Cap ratio (e.g., 1.5 = max 50% elongation, 0.0 = unlimited)
+    max_iterations:     int,
+    tolerance:          ikreal,
 
-    // Root Offset Parameters
-    enable_root_offset: bool,    // Toggles pulling root when target is out of reach
-    root_offset_weight: ikreal,  // Blend factor (0.0 = fixed root, 1.0 = fully pulled root)
-    root_offset_max:    ikreal,  // Hard limit on maximum distance root can travel (0.0 = unbounded)
-    ground_plane_y:     ikreal,  // Restricts root displacement to XZ plane (height of ground)
+    enable_stretching:  bool,
+    max_stretch_ratio:  ikreal,
+
+    enable_root_offset: bool,
+    root_offset_weight: ikreal,
+    root_offset_max:    ikreal,
 }
 
-solver_create :: proc(algorithm: Algorithm) -> ^Solver {
+solver_create :: proc(algorithm: Algorithm, skeleton: ^Skeleton = nil) -> ^Solver {
     s := new(Solver)
-    s.algorithm = algorithm
-    s.effector_nodes = make([dynamic]^Node)
+    s.algorithm      = algorithm
+    s.skeleton       = skeleton != nil ? skeleton : skeleton_create(16)
+    s.effectors      = make([dynamic]Effector)
     s.max_iterations = 15
-    s.tolerance = 0.001
+    s.tolerance      = 0.001
     return s
 }
 
 solver_destroy :: proc(s: ^Solver) {
     if s == nil do return
-    
-    // Optional: Destroy the node tree if the solver owns it
-    if s.root != nil {
-        node_destroy(s.root)
-    }
-    
-    delete(s.effector_nodes)
+    delete(s.effectors)
     free(s)
 }
 
-// Assigns the root node of the armature to the solver
-solver_set_tree :: proc(s: ^Solver, root: ^Node) {
-    s.root = root
-}
-
-// Recursively walks the tree to find all nodes with an effector attached
-solver_update_effector_list :: proc(s: ^Solver) {
-    clear(&s.effector_nodes)
-    if s.root == nil do return
+// Traces parent indices linearly from effector to root to build a fast index chain slice
+build_dod_chain :: proc(s: ^Skeleton, effector_bone_index: int, allocator := context.temp_allocator) -> []int {
+    chain := make([dynamic]int, 0, 8, allocator)
+    curr := effector_bone_index
+    for curr != -1 {
+        append(&chain, curr)
+        curr = s.parent_indices[curr]
+    }
     
-    _find_effectors(s.root, &s.effector_nodes)
-}
-
-@(private="file")
-_find_effectors :: proc(n: ^Node, list: ^[dynamic]^Node) {
-    if n.effector != nil {
-        append(list, n)
+    // Reverse so it runs from root -> effector tip
+    n := len(chain)
+    for i in 0..<n/2 {
+        chain[i], chain[n - 1 - i] = chain[n - 1 - i], chain[i]
     }
-    for _, child in n.children {
-        _find_effectors(child, list)
-    }
+    return chain[:]
 }
 
 solver_solve :: proc(s: ^Solver) -> Status {
-    if s.root == nil do return .Invalid_Parameter
+    if s.skeleton == nil || len(s.effectors) == 0 do return .No_Effectors
     
-    solver_update_effector_list(s)
-    if len(s.effector_nodes) == 0 do return .No_Effectors
-    
-    node_calculate_global(s.root)
+    skeleton_calculate_global(s.skeleton)
     
     status: Status
     switch s.algorithm {
-    case .Fabrik:   status = _solve_fabrik(s)
-    case .Two_Bone: status = _solve_two_bone(s)
+    case .Fabrik:   status = _solve_fabrik_dod(s)
+    case .Two_Bone: status = _solve_two_bone(s) // Fixed name
     case .Mss:      status = _solve_mss(s)
-    case .Look_At:  status = _solve_look_at(s) // <-- Added here
+    case .Look_At:  status = _solve_look_at(s)
     }
 
     if status == .Success {
-        node_sync_local_from_global(s.root)
+        skeleton_sync_local_from_global(s.skeleton)
     }
     
     return status

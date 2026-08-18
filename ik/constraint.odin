@@ -3,22 +3,23 @@ package ik
 import "core:math"
 import "core:math/linalg"
 
+// Constraint unions remain identical, but stored inline or parallel
 Hinge_Constraint :: struct {
-    axis:      [3]ikreal, // Axis around which the joint can rotate (e.g. {1, 0, 0})
-    min_angle: ikreal,    // Minimum angle limit in radians (e.g. -math.RAD_PER_DEG * 45)
-    max_angle: ikreal,    // Maximum angle limit in radians (e.g.  math.RAD_PER_DEG * 90)
+    axis:      [3]ikreal,
+    min_angle: ikreal,
+    max_angle: ikreal,
 }
 
 Cone_Constraint :: struct {
-    direction:  [3]ikreal, // Central axis direction of the cone (e.g. {0, 1, 0})
-    half_angle: ikreal,    // Cone aperture half-angle in radians (e.g. math.RAD_PER_DEG * 45)
+    direction:  [3]ikreal,
+    half_angle: ikreal,
 }
 
-// The Tagged Union representing all available constraint types
 Constraint :: union {
     Hinge_Constraint,
     Cone_Constraint,
 }
+
 
 // Evaluates the constraint union and clamps the given rotation quaternion
 apply_constraint :: proc(c: Constraint, current_rotation: quat) -> quat {
@@ -99,23 +100,19 @@ _apply_cone :: proc(c: Cone_Constraint, q: quat) -> quat {
 
 // --- CONSTRUCTOR HELPERS ---
 
-constraint_create_hinge :: proc(axis: [3]ikreal, min_angle, max_angle: ikreal) -> ^Constraint {
-    c := new(Constraint)
-    c^ = Hinge_Constraint{
+constraint_create_hinge :: proc(axis: [3]ikreal, min_angle, max_angle: ikreal) -> Constraint {
+    return Hinge_Constraint{
         axis      = axis,
         min_angle = min_angle,
         max_angle = max_angle,
     }
-    return c
 }
 
-constraint_create_cone :: proc(direction: [3]ikreal, half_angle: ikreal) -> ^Constraint {
-    c := new(Constraint)
-    c^ = Cone_Constraint{
+constraint_create_cone :: proc(direction: [3]ikreal, half_angle: ikreal) -> Constraint {
+    return Cone_Constraint{
         direction  = direction,
         half_angle = half_angle,
     }
-    return c
 }
 
 constraint_destroy :: proc(c: ^Constraint) {

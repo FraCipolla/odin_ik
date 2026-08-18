@@ -1,16 +1,15 @@
 package ik
 
-// A chain represents a linear sequence of nodes.
+// A chain represents a linear sequence of bone indices.
 // If the IK rig has multiple effectors (e.g., two hands), the chains will branch,
 // which is why a chain can have child chains.
 Chain :: struct {
-    // Ordered from base to tip (effector)
-    nodes:    [dynamic]^Node,
-    children: [dynamic]^Chain, 
+    // Ordered from base to tip (effector) using bone indices
+    nodes:      [dynamic]int,
+    children:   [dynamic]^Chain, 
 }
 
 // Recursively destroys the chain tree.
-// Note: This does NOT destroy the nodes themselves, only the solver's view of them.
 chain_destroy :: proc(c: ^Chain) {
     if c == nil do return
     
@@ -23,24 +22,22 @@ chain_destroy :: proc(c: ^Chain) {
     free(c)
 }
 
-// Builds a single chain upwards from an effector to a specific base node.
+// Builds a single chain upwards from an effector bone index to a specific base bone index.
 // Uses the provided allocator (highly recommend context.temp_allocator for this).
-build_chain_backwards :: proc(effector_node: ^Node, stop_at_base: ^Node, allocator := context.temp_allocator) -> ^Chain {
+build_chain_backwards :: proc(skel: ^Skeleton, effector_idx: int, stop_at_base_idx: int = -1, allocator := context.temp_allocator) -> ^Chain {
     context.allocator = allocator
     
     c := new(Chain)
-    c.nodes = make([dynamic]^Node)
+    c.nodes = make([dynamic]int)
     c.children = make([dynamic]^Chain)
     
-    // Walk up the tree and record nodes
-    current := effector_node
-    for current != nil {
-        // Odin's `inject_at` or prepending is inefficient for large arrays, 
-        // so we append now and reverse the array afterwards.
+    // Walk up the skeleton hierarchy via parent_indices and record bone indices
+    current := effector_idx
+    for current >= 0 {
         append(&c.nodes, current)
         
-        if current == stop_at_base do break
-        current = current.parent
+        if current == stop_at_base_idx do break
+        current = skel.parent_indices[current]
     }
     
     // Reverse the array so it goes from base -> tip

@@ -5,53 +5,48 @@ import "core:math/linalg"
 
 @(private)
 _solve_two_bone :: proc(s: ^Solver) -> Status {
-    // -------------------------------------------------------------------------
-    // STEP 1: VALIDATE HIERARCHY
-    // A 2-bone solver requires a 3-node hierarchy: Root -> Mid (Elbow/Knee) -> Effector (Hand/Foot).
-    // -------------------------------------------------------------------------
-    if len(s.effector_nodes) == 0 do return .No_Effectors
+    skel := s.skeleton
+    if len(s.effectors) == 0 do return .No_Effectors
 
-    effector_node := s.effector_nodes[0]
-    effector := effector_node.effector
-    if effector == nil do return .Invalid_Parameter
+    effector := s.effectors[0]
+    eff_idx := effector.bone_index
 
-    mid_node := effector_node.parent
-    if mid_node == nil do return .Invalid_Parameter
+    mid_idx := skel.parent_indices[eff_idx]
+    if mid_idx < 0 do return .Invalid_Parameter
 
-    root_node := mid_node.parent
-    if root_node == nil do return .Invalid_Parameter
+    root_idx := skel.parent_indices[mid_idx]
+    if root_idx < 0 do return .Invalid_Parameter
 
     // -------------------------------------------------------------------------
     // STEP 2: EXTRACT BONE REST LENGTHS
     // -------------------------------------------------------------------------
-    u1 := mid_node.local_position
+    u1 := skel.local_positions[mid_idx]
     rest_a := linalg.length(u1)
     if rest_a < 0.0001 do return .Invalid_Parameter
-    u1_norm := u1 / rest_a // Local bone direction vector (upper segment)
+    u1_norm := u1 / rest_a 
 
-    u2 := effector_node.local_position
+    u2 := skel.local_positions[eff_idx]
     rest_b := linalg.length(u2)
     if rest_b < 0.0001 do return .Invalid_Parameter
-    u2_norm := u2 / rest_b // Local bone direction vector (lower segment)
+    u2_norm := u2 / rest_b 
 
     // -------------------------------------------------------------------------
     // STEP 3: BLEND TARGET POSITION & CALCULATE REACH DISTANCE
     // -------------------------------------------------------------------------
     w_pos := effector.weight_position > 0 ? effector.weight_position : 1.0
-    target_pos := linalg.lerp(effector_node.global_position, effector.target_position, w_pos)
-    root_pos := root_node.global_position
+    target_pos := linalg.lerp(skel.global_positions[eff_idx], effector.target_position, w_pos)
+    root_pos := skel.global_positions[root_idx]
 
     dir := target_pos - root_pos
     d := linalg.length(dir)
-    if d < 0.0001 do return .Success // Target is sitting on top of root
+    if d < 0.0001 do return .Success 
 
     // --- STEP 3b: APPLY ROOT OFFSET IF UNREACHABLE ---
     if s.enable_root_offset && d > (rest_a + rest_b) {
         total_reach := rest_a + rest_b
         
-        // Displace root position towards target
         root_pos = calc_root_offset(
-            root_pos       = root_node.global_position,
+            root_pos       = skel.global_positions[root_idx],
             target_pos     = target_pos,
             total_reach    = total_reach,
             weight         = s.root_offset_weight,
@@ -59,8 +54,7 @@ _solve_two_bone :: proc(s: ^Solver) -> Status {
             lock_vertical  = true,
         )
         
-        // Update root node's position and recalculate target vector
-        root_node.global_position = root_pos
+        skel.global_positions[root_idx] = root_pos
         dir = target_pos - root_pos
         d = linalg.length(dir)
     }
@@ -78,10 +72,7 @@ _solve_two_bone :: proc(s: ^Solver) -> Status {
         b = rest_b * stretch_ratio
     }
 
-    // Ensure direction vector is a true normalized unit vector
     dir_norm := linalg.normalize(dir)
-
-    // Clamp effective reach distance to form a valid geometric triangle
     solve_d := clamp(d, abs(a - b) + 0.0001, a + b - 0.0001)
 
     // -------------------------------------------------------------------------
@@ -93,13 +84,11 @@ _solve_two_bone :: proc(s: ^Solver) -> Status {
         pole_dir := effector.pole_target - root_pos
         bend_axis = linalg.cross(dir_norm, pole_dir)
     } else {
-        mid_vec := mid_node.global_position - root_pos
+        mid_vec := skel.global_positions[mid_idx] - root_pos
         bend_axis = linalg.cross(dir_norm, mid_vec)
     }
 
-    // Fallback if bend axis is degenerate (collinear)
     if linalg.length2(bend_axis) < 0.0001 {
-        // If dir_norm is pointing straight up/down, use X-axis instead of Y-axis fallback
         fallback_vec := abs(dir_norm.y) > 0.9 ? [3]ikreal{1, 0, 0} : [3]ikreal{0, 1, 0}
         bend_axis = linalg.cross(dir_norm, fallback_vec)
     }
@@ -113,6 +102,7 @@ _solve_two_bone :: proc(s: ^Solver) -> Status {
 
     cos_mid := (a * a + b * b - solve_d * solve_d) / (2.0 * a * b)
     angle_mid := math.acos(clamp(cos_mid, -1.0, 1.0))
+
     // -------------------------------------------------------------------------
     // STEP 7: TRANSFORM & ROTATE BONE VECTORS IN 3D SPACE
     // -------------------------------------------------------------------------
@@ -125,12 +115,11 @@ _solve_two_bone :: proc(s: ^Solver) -> Status {
     // -------------------------------------------------------------------------
     // STEP 8: UPDATE GLOBAL POSITIONS AND ROTATIONS
     // -------------------------------------------------------------------------
-    mid_node.global_position = root_pos + v1_norm * a
-    effector_node.global_position = mid_node.global_position + v2_norm * b
+    skel.global_positions[mid_idx] = root_pos + v1_norm * a
+    skel.global_positions[eff_idx] = skel.global_positions[mid_idx] + v2_norm * b
 
-    // Align local bone direction vectors with calculated global vectors
-    root_node.global_rotation = linalg.quaternion_between_two_vector3(u1_norm, v1_norm)
-    mid_node.global_rotation = linalg.quaternion_between_two_vector3(u2_norm, v2_norm)
+    skel.global_rotations[root_idx] = linalg.quaternion_between_two_vector3(u1_norm, v1_norm)
+    skel.global_rotations[mid_idx] = linalg.quaternion_between_two_vector3(u2_norm, v2_norm)
 
     return .Success
 }

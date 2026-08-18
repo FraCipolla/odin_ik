@@ -4,53 +4,62 @@ import "core:math/linalg"
 
 @(private)
 _solve_mss :: proc(s: ^Solver) -> Status {
-    if len(s.effector_nodes) == 0 do return .No_Effectors
+    skel := s.skeleton
+    if len(s.effectors) == 0 do return .No_Effectors
 
-    chains := make([]^Chain, len(s.effector_nodes), context.temp_allocator)
-    for effector_node, i in s.effector_nodes {
-        chains[i] = build_chain_backwards(effector_node, s.root, context.temp_allocator)
+    chains := make([][]int, len(s.effectors), context.temp_allocator)
+    for effector, i in s.effectors {
+        chains[i] = build_dod_chain(skel, effector.bone_index, context.temp_allocator)
+    }
+
+    root_idx := 0
+    for i in 0..<len(skel.parent_indices) {
+        if skel.parent_indices[i] == -1 {
+            root_idx = i
+            break
+        }
     }
 
     for iter in 0..<s.max_iterations {
         // FORWARD PASS
-        for chain in chains {
-            num_nodes := len(chain.nodes)
+        for chain, idx in chains {
+            num_nodes := len(chain)
             if num_nodes < 2 do continue
 
-            effector_node := chain.nodes[num_nodes - 1]
-            effector := effector_node.effector
-            if effector == nil do continue
+            effector := s.effectors[idx]
+            eff_idx := effector.bone_index
 
             w_pos := effector.weight_position > 0 ? effector.weight_position : 1.0
-            target_pos := linalg.lerp(effector_node.global_position, effector.target_position, w_pos)
-            chain.nodes[num_nodes - 1].global_position = target_pos
+            target_pos := linalg.lerp(skel.global_positions[eff_idx], effector.target_position, w_pos)
+            skel.global_positions[eff_idx] = target_pos
 
             for i := num_nodes - 2; i >= 0; i -= 1 {
-                curr := chain.nodes[i]
-                next := chain.nodes[i + 1]
+                curr_idx := chain[i]
+                next_idx := chain[i + 1]
 
-                dir := curr.global_position - next.global_position
+                dir := skel.global_positions[curr_idx] - skel.global_positions[next_idx]
                 if linalg.length(dir) > 0.0001 {
                     dir = linalg.normalize(dir)
-                    curr.global_position = next.global_position + dir * next.segment_length
+                    skel.global_positions[curr_idx] = skel.global_positions[next_idx] + dir * skel.segment_lengths[next_idx]
                 }
             }
         }
 
         // AVERAGE BRANCH INTERSECTIONS
-        _average_branch_intersections(s.root)
+        _average_branch_intersections_dod(skel, root_idx)
 
         // BACKWARD PASS
-        s.root.global_position = s.root.local_position
-        _backward_pass_tree(s.root)
+        skel.global_positions[root_idx] = skel.local_positions[root_idx]
+        _backward_pass_tree_dod(skel, root_idx)
     }
 
-    for effector_node in s.effector_nodes {
-        if effector_node.effector != nil && effector_node.effector.weight_rotation > 0 {
-            effector_node.global_rotation = linalg.quaternion_slerp(
-                effector_node.global_rotation,
-                effector_node.effector.target_rotation,
-                effector_node.effector.weight_rotation,
+    for effector in s.effectors {
+        if effector.weight_rotation > 0 {
+            eff_idx := effector.bone_index
+            skel.global_rotations[eff_idx] = linalg.quaternion_slerp(
+                skel.global_rotations[eff_idx],
+                effector.target_rotation,
+                effector.weight_rotation,
             )
         }
     }
@@ -59,42 +68,43 @@ _solve_mss :: proc(s: ^Solver) -> Status {
 }
 
 @(private="file")
-_average_branch_intersections :: proc(n: ^Node) {
-    if len(n.children) > 1 {
+_average_branch_intersections_dod :: proc(skel: ^Skeleton, n_idx: int) {
+    children := skel.children[n_idx]
+    if len(children) > 1 {
         avg_pos := [3]ikreal{0, 0, 0}
         count: ikreal = 0
 
-        for _, child in n.children {
-            avg_pos += child.global_position
+        for child_idx in children {
+            avg_pos += skel.global_positions[child_idx]
             count += 1.0
         }
 
         if count > 0 {
-            n.global_position = avg_pos / count
+            skel.global_positions[n_idx] = avg_pos / count
         }
     }
 
-    for _, child in n.children {
-        _average_branch_intersections(child)
+    for child_idx in children {
+        _average_branch_intersections_dod(skel, child_idx)
     }
 }
 
 @(private="file")
-_backward_pass_tree :: proc(n: ^Node) {
-    for _, child in n.children {
-        u_norm := linalg.normalize(child.local_position)
-        v_norm := child.global_position - n.global_position
+_backward_pass_tree_dod :: proc(skel: ^Skeleton, n_idx: int) {
+    for child_idx in skel.children[n_idx] {
+        u_norm := linalg.normalize(skel.local_positions[child_idx])
+        v_norm := skel.global_positions[child_idx] - skel.global_positions[n_idx]
 
         if linalg.length(v_norm) > 0.0001 {
             v_norm = linalg.normalize(v_norm)
-            n.global_rotation = linalg.quaternion_between_two_vector3(u_norm, v_norm)
+            skel.global_rotations[n_idx] = linalg.quaternion_between_two_vector3(u_norm, v_norm)
         }
 
-        if n.constraint != nil {
-            n.global_rotation = apply_constraint(n.constraint^, n.global_rotation)
+        if skel.has_constraint[n_idx] {
+            skel.global_rotations[n_idx] = apply_constraint(skel.constraints[n_idx], skel.global_rotations[n_idx])
         }
 
-        child.global_position = n.global_position + v_norm * child.segment_length
-        _backward_pass_tree(child)
+        skel.global_positions[child_idx] = skel.global_positions[n_idx] + v_norm * skel.segment_lengths[child_idx]
+        _backward_pass_tree_dod(skel, child_idx)
     }
 }
